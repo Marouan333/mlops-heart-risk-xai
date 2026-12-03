@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+mlruns/
+mlartifacts/
+artifacts/
+logs/
+monitoring/reports/*
+!monitoring/reports/experiment_drift.png
+!monitoring/reports/experiment_summary.json
+.pytest_cache/
+.env
+report/build/

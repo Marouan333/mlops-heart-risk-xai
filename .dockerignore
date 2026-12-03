@@ -1,0 +1,6 @@
+.venv
+mlruns
+artifacts
+logs
+.git
+report

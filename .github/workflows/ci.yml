@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Installer les dependances
+        run: pip install -r requirements.txt
+
+      - name: Entrainer le modele et versionner l'explainer (MLflow)
+        run: python -m src.train
+
+      - name: Controle du classement SHAP (bloquant)
+        run: python -m src.check_shap_ranking
+
+      - name: Tests (coherence SHAP, API, monitoring)
+        run: pytest -v
+
+      - name: Rapport de derive (lot sans derive, doit rester sans alerte)
+        run: python -m monitoring.drift_report --scenario none --fail-on-alert
+
+      - name: Rapport de derive (lot derive, doit declencher une alerte)
+        run: |
+          if python -m monitoring.drift_report --scenario measurement --severity 0.8 --fail-on-alert; then
+            echo "Le monitoring n'a pas detecte une derive connue" && exit 1
+          fi
+
+      - name: Publier les artefacts (SHAP, rapports de derive)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlops-artifacts
+          path: |
+            artifacts/
+            monitoring/reports/
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: pipeline
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'image de l'API
+        run: docker build -t heart-risk-api .

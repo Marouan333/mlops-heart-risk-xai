@@ -2,6 +2,8 @@
 
 Mini-projet MLOps et Cloud computing (ENSAM Rabat, filiere INDIA, Pr. El Qadi).
 
+Realise par Marouan Ezbakhe et Mohammed Hamdouch.
+
 Un modele XGBoost predit le risque de maladie coronarienne (UCI Heart Disease, Cleveland).
 Chaque prediction est accompagnee de ses 3 principaux facteurs SHAP. L'explainer SHAP est
 traite comme un actif MLOps a part entiere : il est versionne dans MLflow, controle en CI et

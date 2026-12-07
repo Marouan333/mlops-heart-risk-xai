@@ -1,0 +1,478 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage[margin=2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,array}
+\usepackage[table]{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{navy}{HTML}{1F3A5F}
+\definecolor{light}{HTML}{EAF0F7}
+\graphicspath{{figures/}}
+\setlist{itemsep=1pt,topsep=3pt}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{3em}
+\captionsetup{font=small,labelfont=bf}
+\renewcommand{\arraystretch}{1.2}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\lstset{basicstyle=\ttfamily\scriptsize,backgroundcolor=\color{light},frame=none,
+  breaklines=true,columns=fullflexible,xleftmargin=4pt,aboveskip=4pt,belowskip=4pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[L]{\footnotesize\color{gray}Pipeline MLOps explicable pour la prédiction du risque cardiaque}
+\fancyfoot[R]{\footnotesize\color{gray}\thepage\ / \pageref{LastPage}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{navy}\leaders\hrule height \headrulewidth\hfill}}
+
+\newcommand{\hdr}{\rowcolor{navy}}
+\newcommand{\h}[1]{\textcolor{white}{\textbf{#1}}}
+
+\usepackage{titlesec}
+\titleformat{\section}{\Large\bfseries\color{navy}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\large\bfseries\color{navy}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{8pt}{4pt}
+\titlespacing*{\subsection}{0pt}{6pt}{3pt}
+
+\begin{document}
+
+% ------------------------------------------------------------ Page de garde
+\begin{titlepage}
+\centering
+\vspace*{1cm}
+{\large Université Mohammed V, ENSAM Rabat\\Filière INDIA, Semestre 5, A.U. 2026/2027\\[4pt]
+Module : MLOps et Cloud computing\par}
+\vspace{3.5cm}
+{\large Mini-projet\par}
+\vspace{0.4cm}
+{\color{navy}\Huge\bfseries Pipeline MLOps explicable\\[4pt] pour la prédiction du risque cardiaque\par}
+\vspace{0.8cm}
+{\large\itshape Lorsque le modèle change d'avis en environnement clinique,\\ pouvons-nous le détecter
+à l'avance grâce à la dérive des explications ?\par}
+\vfill
+{\large Réalisé par : \textbf{Marouan Ezbakhe}\\[6pt] Encadré par : \textbf{Pr. El Qadi}\\[12pt] Décembre 2026\par}
+\vspace{1.5cm}
+\end{titlepage}
+\setcounter{page}{2}
+
+% ------------------------------------------------------------ Page 2
+\section*{Résumé}
+Ce projet construit un pipeline MLOps complet pour la prédiction du risque de maladie coronarienne sur le
+jeu UCI Heart Disease (Cleveland, 303 patients). Un modèle XGBoost est entraîné et chaque prédiction servie
+par une API FastAPI est accompagnée de ses trois principaux facteurs SHAP. La particularité du projet est de
+traiter l'explainer SHAP comme un actif MLOps de premier ordre : il est versionné et enregistré dans le registre
+MLflow, son empreinte est tracée à chaque prédiction, sa cohérence est vérifiée par des tests automatisés, son
+classement global est contrôlé en intégration continue et la distribution de ses sorties est surveillée en
+production (PSI, Kolmogorov-Smirnov, Evidently).
+
+Le modèle atteint une AUC de 0,924 sur le jeu de test (0,890 $\pm$ 0,040 en validation croisée). Les facteurs les
+plus influents sont le nombre de vaisseaux colorés (\textit{ca}), la thalassémie (\textit{thal}) et le type de
+douleur thoracique (\textit{cp}), ce qui est cohérent avec la littérature clinique.
+
+Pour répondre à la question posée, une expérience de dérive progressive sur 10 semaines a été menée. Dans un
+scénario de dérive de mesure, le monitoring des explications alerte dès la semaine 1, alors que le taux de
+changement d'avis du modèle ne dépasse 10\,\% qu'en semaine 7 et que la dérive des prédictions n'est détectée
+qu'en semaine 8. La dérive des explications constitue donc un signal précoce, disponible sans attendre les
+labels cliniques.
+
+\section*{Sommaire}
+{\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\linewidth}{Lr}
+\toprule
+1. Introduction et problématique & \pageref{sec:intro}\\
+2. Données et modèle & \pageref{sec:data}\\
+3. Architecture du pipeline MLOps & \pageref{sec:archi}\\
+4. Explicabilité : SHAP et résultats & \pageref{sec:shap}\\
+5. L'explainer comme actif MLOps : MLflow, tests et CI & \pageref{sec:mlflow}\\
+6. API de prédiction explicable & \pageref{sec:api}\\
+7. Monitoring de la dérive des explications & \pageref{sec:monitoring}\\
+8. Expérience : la dérive SHAP précède-t-elle le changement d'avis ? & \pageref{sec:exp}\\
+9. Conformité médicale & \pageref{sec:conf}\\
+10. Limites, conclusion et références & \pageref{sec:concl}\\
+\bottomrule
+\end{tabularx}}
+\newpage
+
+% ------------------------------------------------------------ Page 3
+\section{Introduction et problématique}\label{sec:intro}
+Les modèles d'apprentissage automatique appliqués à la santé doivent être performants, mais aussi
+\textbf{explicables} et \textbf{surveillés}. Un clinicien n'accorde sa confiance à une prédiction que s'il comprend
+sur quels éléments elle repose, et un établissement ne peut déployer un modèle que s'il est capable de détecter
+qu'il se dégrade. En production, les données changent : nouveaux appareils de mesure, nouveau recrutement de
+patients, nouvelles pratiques de codage. Le modèle peut alors \og changer d'avis\fg{} pour des patients comparables,
+sans que personne ne s'en aperçoive, car les labels (diagnostic confirmé par coronarographie) n'arrivent
+qu'avec plusieurs semaines de retard.
+
+L'hypothèse étudiée est la suivante : \textbf{les explications SHAP représentent le raisonnement du modèle, et
+leur distribution doit dériver avant que les décisions ou la performance ne se dégradent de façon visible}.
+Pour exploiter ce signal, l'explainer lui-même doit être fiable, donc versionné, testé et contrôlé comme le
+modèle. L'objectif n'est pas de maximiser l'AUC.
+
+\section{Données et modèle}\label{sec:data}
+Le jeu \textbf{UCI Heart Disease (Cleveland)} contient 303 patients et 13 variables cliniques. La cible
+originale \textit{num} (0 à 4) est binarisée : 0 = absence de maladie, 1 = présence (45,9\,\% de positifs). Six
+valeurs sont manquantes (4 pour \textit{ca}, 2 pour \textit{thal}). Elles ne sont pas imputées : XGBoost apprend
+une direction par défaut pour les valeurs manquantes et TreeSHAP les explique de façon exacte, ce qui évite
+d'introduire une valeur fictive dans l'explication. Le fichier de données est versionné dans le dépôt et son
+empreinte SHA-256 est enregistrée dans chaque run MLflow.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lLlL}
+\hdr \h{Variable} & \h{Description} & \h{Variable} & \h{Description}\\
+age & Âge (années) & thalach & Fréquence cardiaque maximale\\
+sex & Sexe (1 = homme) & exang & Angine d'effort\\
+cp & Douleur thoracique (1 à 4) & oldpeak & Dépression ST à l'effort\\
+trestbps & Pression artérielle au repos & slope & Pente du segment ST\\
+chol & Cholestérol sérique & ca & Vaisseaux colorés (0 à 3)\\
+fbs & Glycémie à jeun $>$ 120 mg/dl & thal & Thalassémie (3, 6, 7)\\
+restecg & ECG au repos & & \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Modèle.} Un \textbf{XGBoost} peu profond (200 arbres, profondeur 3, taux d'apprentissage 0,05,
+sous-échantillonnage 0,8) est entraîné sur un découpage stratifié 75/25 avec graine fixe (42) et
+\texttt{n\_jobs=1} pour garantir la reproductibilité. Ce choix est adapté aux petits jeux tabulaires et permet
+l'utilisation de TreeSHAP, exact et rapide.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{LLLL}
+\hdr \h{Métrique} & \h{Valeur} & \h{Métrique} & \h{Valeur}\\
+AUC test & 0,924 & AUC CV 5 plis & 0,890 $\pm$ 0,040\\
+Exactitude test & 0,829 & F1 test & 0,817\\
+Score de Brier & 0,117 & Taille du test & 76 patients\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\newpage
+
+% ------------------------------------------------------------ Page 4
+\section{Architecture du pipeline MLOps}\label{sec:archi}
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=navy,fill=light,rounded corners,thick,align=center,minimum width=3.6cm,
+              minimum height=1.6cm,font=\footnotesize},
+  arr/.style={-{Stealth[length=2.5mm]},thick,gray!80!black}]
+\node[box] (data) {\textbf{Données UCI}\\Cleveland (303)\\hash SHA-256};
+\node[box,right=0.5cm of data] (train) {\textbf{train.py}\\XGBoost + CV\\TreeSHAP};
+\node[box,right=0.5cm of train] (mlflow) {\textbf{MLflow}\\run + registre\\modèle | explainer};
+\node[box,right=0.5cm of mlflow] (ci) {\textbf{CI GitHub Actions}\\contrôle classement\\SHAP + tests};
+\node[box,below=1.6cm of data] (drift) {\textbf{drift\_report.py}\\PSI + KS SHAP\\Evidently};
+\node[box,below=1.6cm of train] (audit) {\textbf{Journal d'audit}\\JSONL (hash entrée,\\run\_id, empreinte)};
+\node[box,below=1.6cm of mlflow] (api) {\textbf{API FastAPI}\\/predict : proba\\+ top-3 SHAP};
+\node[box,below=1.6cm of ci] (clin) {\textbf{Clinicien}\\(aide à la\\décision)};
+\draw[arr] (data)--(train); \draw[arr] (train)--(mlflow); \draw[arr] (mlflow)--(ci);
+\draw[arr] (mlflow)--(api); \draw[arr] (api)--(clin); \draw[arr] (api)--(audit); \draw[arr] (audit)--(drift);
+\draw[arr] (drift)--node[right,font=\scriptsize,align=left]{alerte : revue +\\réentraînement}(data);
+\end{tikzpicture}
+\caption{Architecture du pipeline : entraînement, versionnement, contrôle, service et monitoring.}
+\end{figure}
+
+{\sloppy Le dépôt suit la structure demandée : \texttt{src/} (code applicatif), \texttt{tests/}, \texttt{monitoring/} et
+\texttt{.github/workflows/}. Le pipeline se déroule en six étapes :\par}
+\begin{itemize}
+\item \textbf{Entraînement} (\texttt{src/train.py}) : chargement, découpage, validation croisée, entraînement,
+calcul des SHAP de référence et du résumé global, graphiques SHAP.
+\item \textbf{Versionnement} : un run MLflow regroupe paramètres, métriques, artefacts et tags de traçabilité.
+Deux modèles sont enregistrés dans le registre : \texttt{heart-risk-xgb} et \texttt{heart-risk-shap-explainer}.
+\item \textbf{Contrôle continu} (\texttt{.github/workflows/ci.yml}) : à chaque push ou pull request, le modèle est
+réentraîné, le classement SHAP est comparé au baseline validé, les tests sont exécutés et deux rapports de
+dérive vérifient que le monitoring reste silencieux sans dérive et alerte en cas de dérive connue.
+\item \textbf{Service} (\texttt{src/app.py}) : l'API charge le modèle et l'explainer depuis MLflow au démarrage et
+renvoie la probabilité et le top-3 SHAP.
+\item \textbf{Audit} : chaque prédiction est journalisée (sans identifiant patient) avec la version du modèle et
+l'empreinte de l'explainer.
+\item \textbf{Monitoring} (\texttt{monitoring/drift\_report.py}) : comparaison périodique de la distribution SHAP
+de production à la référence, avec alerte, revue clinique puis éventuel réentraînement.
+\end{itemize}
+
+\subsection*{Choix techniques}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{llL}
+\hdr \h{Composant} & \h{Choix} & \h{Justification}\\
+Modèle & XGBoost 2.1 & Arbres de décision : TreeSHAP exact, gestion native des manquants\\
+Explication & SHAP 0.46, TreeExplainer & Méthode post-hoc de référence pour les données tabulaires médicales\\
+Suivi & MLflow 2.17 (registre) & Versionnement conjoint du modèle et de l'explainer\\
+API & FastAPI + Pydantic & Validation stricte des entrées, schéma OpenAPI auto-documenté\\
+Monitoring & PSI + KS, Evidently 0.4 & Dérive SHAP explicable, rapports HTML partageables\\
+CI / déploiement & GitHub Actions, Docker & Contrôle automatique, image reproductible\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\newpage
+
+% ------------------------------------------------------------ Page 5
+\section{Explicabilité : SHAP et résultats}\label{sec:shap}
+Les valeurs SHAP (SHapley Additive exPlanations) attribuent à chaque variable sa contribution à la prédiction
+d'un patient, en log-odds, par rapport à une valeur de base (la prédiction moyenne, ici $-0{,}155$). Elles
+respectent la propriété d'\textbf{additivité} : la valeur de base plus la somme des contributions est exactement
+égale à la sortie du modèle. TreeSHAP calcule ces valeurs de façon exacte et en temps polynomial pour les
+modèles d'arbres.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.68\linewidth]{shap_beeswarm.png}
+\caption{Distribution des valeurs SHAP sur le jeu de test (rouge = valeur élevée de la variable).}
+\end{figure}
+
+L'importance globale est mesurée par la moyenne des valeurs absolues SHAP sur le jeu d'entraînement :
+\begin{center}\small
+\begin{tabular}{clc@{\hspace{1.2cm}}clc}
+\hdr \h{Rang} & \h{Variable} & \h{mean |SHAP|} & \h{Rang} & \h{Variable} & \h{mean |SHAP|}\\
+1 & ca & 0,982 & 8 & chol & 0,263\\
+2 & thal & 0,914 & 9 & restecg & 0,216\\
+3 & cp & 0,846 & 10 & slope & 0,199\\
+4 & sex & 0,485 & 11 & trestbps & 0,101\\
+5 & age & 0,421 & 12 & exang & 0,081\\
+6 & oldpeak & 0,311 & 13 & fbs & 0,031\\
+7 & thalach & 0,304 & & & \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Ces résultats sont \textbf{cliniquement plausibles} : un nombre élevé de vaisseaux obstrués visibles à la
+fluoroscopie (\textit{ca}), un défaut de perfusion réversible (\textit{thal} = 7) et une douleur thoracique
+asymptomatique (\textit{cp} = 4) augmentent le risque, alors qu'une fréquence cardiaque maximale élevée le
+diminue. Les variables comme la glycémie à jeun ont un poids faible, ce qui est cohérent avec les études publiées
+sur ce jeu de données.
+\newpage
+
+% ------------------------------------------------------------ Page 6
+\section{L'explainer comme actif MLOps : MLflow, tests et CI}\label{sec:mlflow}
+\subsection{Versionnement dans MLflow}
+Chaque entraînement crée un run MLflow contenant : les hyperparamètres ; les métriques ; les artefacts SHAP
+(graphiques, résumé global JSON, SHAP de référence et de test) ; les tags de traçabilité \texttt{data\_sha256},
+\texttt{git\_commit}, \texttt{shap\_version}, \texttt{explainer\_fingerprint} et \texttt{intended\_use}. Le modèle
+et l'explainer sont enregistrés comme deux modèles distincts du registre, ce qui permet de les promouvoir, de les
+comparer et de revenir en arrière de façon indépendante.
+
+{\sloppy\textbf{Difficulté rencontrée.} La fonction officielle \texttt{mlflow.shap.log\_explainer} appelle
+\texttt{TreeExplainer.save()}, qui échoue pour les modèles d'arbres (shap 0.46 : \textit{'TreeEnsemble' object has
+no attribute 'save'} ; même échec vérifié avec shap 0.49). L'explainer est donc enregistré comme un
+\textbf{modèle pyfunc MLflow} (\texttt{src/explainer.py}) qui embarque le booster exact qu'il explique, reconstruit
+le TreeExplainer au chargement et dont la méthode \texttt{predict()} renvoie les valeurs SHAP. On conserve ainsi
+les apports de \texttt{mlflow.shap} (artefact versionné, registre, signature) tout en garantissant que
+l'explainer reste apparié à son modèle.\par}
+
+\begin{lstlisting}
+Registered model 'heart-risk-xgb'             version 1  (flavor xgboost)
+Registered model 'heart-risk-shap-explainer'  version 1  (flavor pyfunc)
+run_id = db1f9d98c32144ee9a105522c658fd4e   explainer_fingerprint = 262c068488a61cd8
+\end{lstlisting}
+
+\subsection{Tests de cohérence SHAP (\texttt{tests/test\_shap\_consistency.py})}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lL}
+\hdr \h{Test} & \h{Ce qui est vérifié}\\
+\texttt{test\_reference\_shap\_reproduced} & Les SHAP recalculés par l'explainer rechargé depuis MLflow sont égaux
+(tolérance $10^{-5}$) à ceux enregistrés à l'entraînement\\
+\texttt{test\_test\_set\_shap\_reproduced} & Même vérification sur le jeu de test\\
+\texttt{test\_fingerprint\_matches} & L'empreinte de l'explainer chargé est celle tracée dans le run\\
+\texttt{test\_global\_ranking\_matches\_recorded} & Le classement global mean|SHAP| est identique\\
+\texttt{test\_local\_accuracy\_against\_loaded\_model} & Additivité : base + somme des SHAP = marge du modèle
+chargé, donc modèle et explainer sont de la même version\\
+\texttt{test\_explainer\_versioned\_in\_mlflow} & Les deux modèles sont dans le registre, liés au même run, avec
+les tags de traçabilité\\
+\bottomrule
+\end{tabularx}
+\end{center}
+Au total, \textbf{20 tests} passent (cohérence SHAP, API, monitoring), en local comme en CI.
+
+\subsection{Contrôle de classement SHAP en CI}
+Le script \texttt{src/check\_shap\_ranking.py} compare le classement du nouvel entraînement au baseline validé
+(\texttt{monitoring/baseline\_shap\_ranking.json}, versionné avec le code). La CI échoue si le top-3 change
+d'ensemble ou si la corrélation de Spearman entre classements est inférieure à 0,85. Ainsi, une modification du
+code, des données ou des hyperparamètres qui change le raisonnement du modèle ne peut pas être fusionnée
+silencieusement : elle impose une revue clinique explicite, puis la mise à jour du baseline
+(\texttt{--update-baseline}), elle-même tracée dans l'historique Git.
+\newpage
+
+% ------------------------------------------------------------ Page 7
+\section{API de prédiction explicable}\label{sec:api}
+L'API FastAPI expose trois routes : \texttt{/health}, \texttt{/model-info} (version, métriques, classement SHAP
+global) et \texttt{/predict}. Les entrées sont validées par Pydantic avec des bornes physiologiques (âge entre 18
+et 110 ans, cholestérol entre 80 et 700 mg/dl, etc.) et des modalités autorisées. Tout champ supplémentaire, par
+exemple un nom de patient, est rejeté (HTTP 422). Les valeurs \textit{ca} et \textit{thal} sont facultatives,
+comme dans les données d'origine.
+
+\begin{lstlisting}
+POST /predict
+{"age":63,"sex":1,"cp":4,"trestbps":145,"chol":233,"fbs":1,"restecg":2,
+ "thalach":150,"exang":0,"oldpeak":2.3,"slope":3,"ca":0,"thal":6}
+
+{"probability": 0.534, "prediction": 1, "risk_level": "modere", "base_value": -0.1551,
+ "top_factors": [
+  {"feature":"ca",  "label":"Nombre de vaisseaux colores (fluoroscopie)", "value":0.0,
+   "shap_value":-1.0767, "effect":"diminue le risque"},
+  {"feature":"cp",  "label":"Type de douleur thoracique (4 = asymptomatique)", "value":4.0,
+   "shap_value":0.8459, "effect":"augmente le risque"},
+  {"feature":"age", "label":"Age (annees)", "value":63.0,
+   "shap_value":0.5075, "effect":"augmente le risque"}],
+ "model_run_id": "db1f9d98c32144ee9a105522c658fd4e", "explainer_fingerprint": "262c068488a61cd8",
+ "disclaimer": "Outil d'aide a la decision. Ne remplace pas le jugement clinique ..."}
+\end{lstlisting}
+
+La réponse est pensée pour le clinicien. Chaque facteur porte un libellé médical, la valeur observée et le sens de
+son effet. Ici, l'absence de vaisseau obstrué rassure, mais la douleur asymptomatique et l'âge font monter le
+risque à un niveau modéré. Les identifiants de version permettent de rattacher l'explication au modèle exact qui
+l'a produite.
+
+\subsection*{Journal d'audit}
+Chaque appel à \texttt{/predict} ajoute une ligne au journal \texttt{logs/predictions.jsonl} (en écriture seule) :
+horodatage UTC, identifiant de requête, hash SHA-256 de l'entrée, \texttt{model\_run\_id}, empreinte de
+l'explainer, probabilité, classe, variables et valeurs SHAP. Ce journal sert à la fois à la traçabilité
+réglementaire et de source au monitoring
+(\texttt{python -m monitoring.drift\_report --current logs/predictions.jsonl}).
+
+\subsection*{Tests de l'API (\texttt{tests/test\_api.py})}
+\begin{itemize}
+\item La probabilité est dans $[0,1]$ et la classe est cohérente avec le seuil de 0,5.
+\item Le top-3 est trié par |SHAP| décroissant et identique au calcul direct de l'explainer.
+\item Les entrées hors bornes ou non prévues sont rejetées ; les valeurs manquantes autorisées sont acceptées.
+\item Le journal d'audit est écrit et ne contient aucun identifiant direct.
+\end{itemize}
+
+\subsection*{Déploiement}
+Un \texttt{Dockerfile} construit une image Python 3.10 qui entraîne et versionne le modèle au moment du build
+(image reproductible), puis lance l'API sous un utilisateur non privilégié. La CI vérifie que l'image se
+construit.
+\newpage
+
+% ------------------------------------------------------------ Page 8
+\section{Monitoring de la dérive des explications}\label{sec:monitoring}
+Le script \texttt{monitoring/drift\_report.py} compare un lot de production (journal d'audit, CSV ou lot simulé)
+à la référence d'entraînement. Pour chacune des 13 variables, il calcule sur la distribution des
+\textbf{valeurs SHAP} (et, pour comparaison, sur les variables d'entrée) :
+\begin{itemize}
+\item le \textbf{PSI} (Population Stability Index), avec 5 bacs définis par les quantiles de la référence :
+\[\mathrm{PSI}=\sum_{i=1}^{5}(c_i-r_i)\,\ln\frac{c_i}{r_i}\]
+où $r_i$ et $c_i$ sont les proportions de la référence et du lot courant dans le bac $i$. Seuils usuels : moins
+de 0,10 stable, 0,10 à 0,25 surveillance, plus de 0,25 dérive significative ;
+\item la statistique et la p-valeur du test de \textbf{Kolmogorov-Smirnov} à deux échantillons ;
+\item la stabilité du \textbf{classement global} (Spearman, top-3), le PSI des probabilités prédites et, si les
+labels sont disponibles, l'AUC et l'exactitude ;
+\item deux rapports HTML \textbf{Evidently} (DataDriftPreset sur les variables et sur les SHAP).
+\end{itemize}
+
+\textbf{Règle d'alerte.} Une alerte est levée si au moins une variable SHAP a un PSI supérieur à 0,25
+\textbf{et} une p-valeur KS inférieure à 0,01, ou si le top-3 change. La double condition a été retenue après
+mesure : avec des lots de 50 patients, le PSI seul produisait environ 30\,\% de fausses alertes, contre 0 sur 120
+lots sans dérive avec la règle combinée. Un lot de moins de 30 patients n'est pas évalué.
+
+\section{Expérience : la dérive SHAP précède-t-elle le changement d'avis ?}\label{sec:exp}
+Dix semaines de production sont simulées à partir du jeu de test, avec une sévérité croissante
+(sévérité = semaine / 10), 30 lots de 50 patients par semaine. Les labels réels sont conservés, ce qui permet de
+mesurer la vraie performance. Deux scénarios sont étudiés :
+\begin{itemize}
+\item \textbf{Dérive de mesure} : nouvel appareil d'épreuve d'effort (fréquence maximale sous-estimée jusqu'à
+25 bpm, dépression ST surestimée jusqu'à 1 mm) et fluoroscopie de moins en moins renseignée. Les patients sont les
+mêmes, donc tout changement de décision est une erreur.
+\item \textbf{Changement de population} : le recrutement glisse vers des patients plus âgés, masculins et
+asymptomatiques (centre de cardiologie de référence). La relation entre variables et maladie est conservée.
+\end{itemize}
+Le \textbf{taux de changement d'avis} est la part des patients dont la classe prédite diffère de celle prédite sur
+leur version non dérivée. En pratique, les labels de coronarographie arrivent avec environ 4 semaines de retard.
+\newpage
+
+% ------------------------------------------------------------ Page 9
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{experiment_drift.png}
+\caption{Signaux de monitoring en fonction de la semaine (moyenne de 30 lots). Pointillé : seuil de 0,25.}
+\end{figure}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{Lll}
+\hdr \h{Signal (première semaine d'alerte)} & \h{Dérive de mesure} & \h{Changement de population}\\
+Alerte SHAP (PSI + KS, au moins 50\,\% des lots) & semaine 1 & semaine 4\\
+PSI des prédictions $>$ 0,25 & semaine 8 & semaine 9\\
+Changement d'avis $>$ 10\,\% & semaine 7 & sans objet (0\,\%)\\
+Baisse d'AUC $>$ 0,05 & jamais & jamais\\
+AUC semaine 0 puis semaine 10 & 0,922 puis 0,893 & 0,921 puis 0,895\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Réponse à la question.} Dans le scénario de dérive de mesure, le monitoring SHAP alerte dès la semaine 1
+(87\,\% des lots), alors que le modèle ne change d'avis que pour 3,4\,\% des patients. Le seuil de 10\,\% de
+changements d'avis n'est atteint qu'en semaine 7 : le signal SHAP a donc \textbf{6 semaines d'avance} sur le
+changement de décisions et 7 semaines sur la dérive des prédictions. L'AUC, elle, ne chute que de 0,03 : la
+performance agrégée ne voit presque rien, alors que jusqu'à 16\,\% des patients reçoivent une décision différente.
+Le signal SHAP est précoce parce que la dérive modifie d'abord la répartition des contributions entre variables,
+avant de déplacer assez de patients de part et d'autre du seuil de décision.
+
+Dans le scénario de population, l'alerte SHAP (semaine 4) précède aussi la dérive des prédictions (semaine 9),
+mais le modèle reste juste. L'alerte signale alors un changement de contexte d'utilisation, qui demande une revue
+clinique, et non une erreur. \textbf{La dérive des explications est donc un signal d'alerte précoce et sans label,
+mais pas un diagnostic} : c'est l'analyse des variables concernées (ici \textit{ca} et \textit{thalach} pour la
+dérive de mesure, \textit{age} puis \textit{ca} pour la population) qui oriente la décision.
+\newpage
+
+% ------------------------------------------------------------ Page 10
+\section{Conformité médicale}\label{sec:conf}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.8cm}L}
+\hdr \h{Exigence} & \h{Mise en oeuvre dans le projet}\\
+Usage prévu, responsabilité & Aide à la décision non diagnostique ; avertissement dans chaque réponse ; tag
+\texttt{intended\_use} dans MLflow\\
+Réglementation & Dispositif médical logiciel au sens du MDR (UE) 2017/745 (classe IIa ou plus) ; système d'IA à
+haut risque (AI Act, règlement (UE) 2024/1689) ; au Maroc, loi 09-08 et autorisation CNDP pour les données de
+santé ; RGPD article 9 pour des patients européens\\
+Confidentialité, minimisation & Aucun identifiant accepté par l'API ; entrée hachée dans l'audit ; pas de
+télémétrie sortante (Evidently \texttt{DO\_NOT\_TRACK}) ; conteneur non root ; durée de conservation à fixer avec
+le DPO\\
+Traçabilité d'audit & Chaque prédiction relie horodatage, run MLflow, empreinte de l'explainer ; chaque run relie
+hash des données, commit Git, versions des bibliothèques\\
+Transparence (AI Act art. 13) & Top-3 SHAP lisible par prédiction ; résumé SHAP global publié dans
+\texttt{/model-info}\\
+Surveillance post-commercialisation & Monitoring de dérive SHAP sans label, contrôle CI du classement, revue
+humaine avant changement de baseline\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Limites, conclusion et références}\label{sec:concl}
+\begin{itemize}
+\item Données : 303 patients d'un seul centre (1988), d'où un risque de biais de population. Une validation
+externe (Hongrie, Suisse, Long Beach) et prospective est indispensable avant tout usage clinique.
+\item Les SHAP expliquent le modèle, pas la causalité biologique. Une dérive de concept pure (mêmes variables,
+autre issue) reste invisible sans labels : le suivi de performance différé reste nécessaire.
+\item Les dérives sont simulées. Les seuils (PSI, KS, taille de lot) devront être recalibrés sur des données
+réelles.
+\end{itemize}
+
+\textbf{Conclusion.} Le projet livre un pipeline reproductible où l'explainer SHAP est versionné, testé, contrôlé
+en CI et surveillé comme le modèle. L'expérience montre que la dérive des explications peut annoncer, plusieurs
+semaines à l'avance et sans attendre les labels, que le modèle va changer d'avis. Elle fournit aussi la variable
+en cause, ce qui rend l'alerte directement exploitable par un clinicien.
+
+\subsection*{Références}
+{\footnotesize
+\begin{enumerate}[label={[\arabic*]},leftmargin=*,itemsep=0pt]
+\item Padmanabhan K., Lu M., Feng D., et al. (2026). Explainable machine learning in healthcare: methods,
+interpretation, and applications for clinical research. \textit{JAMIA}, 33(8), 1510-1522.
+\item Pesapane F., et al. (2026). Explainable Artificial Intelligence in Mammography: A Systematic Review.
+\textit{Diagnostics}, 16(9), 1412.
+\item Yang, et al. (2026). A scoping review of explainable artificial intelligence for medical multimodal data.
+\textit{npj Digital Medicine}.
+\item Silva G. F. dos S., et al. (2025). Strategies for detecting and mitigating dataset shift in machine learning
+for health predictions: A systematic review. \textit{Journal of Biomedical Informatics}, 104902.
+\item Lundberg S. M., et al. (2020). From local explanations to global understanding with explainable AI for
+trees. \textit{Nature Machine Intelligence}, 2, 56-67.
+\item Janosi A., Steinbrunn W., Pfisterer M., Detrano R. (1988). Heart Disease. UCI Machine Learning Repository.
+\end{enumerate}}
+
+\end{document}

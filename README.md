@@ -57,7 +57,7 @@ monitoring/simulate_drift.py       experience : derive progressive sur 10 semain
 monitoring/baseline_shap_ranking.json   classement SHAP valide (reference du controle CI)
 tests/                             coherence SHAP, API, monitoring (20 tests)
 .github/workflows/ci.yml           pipeline CI
-report/                            rapport du projet (PDF)
+report/rapport.tex, rapport.pdf     rapport du projet (LaTeX, 10 pages ; compiler : cd report && pdflatex rapport.tex x2)
 ```
 
 ## Pipeline MLOps
